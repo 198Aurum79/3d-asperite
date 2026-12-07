@@ -30,6 +30,7 @@ local sin, cos, rad, deg, atan = math.sin, math.cos, math.rad, math.deg, math.at
 
 local core = MODEL3D_CORE
 local view = MODEL3D_VIEW
+local LT = MODEL3D_LOOPTOOLS
 local pc = app.pixelColor
 local rgba = pc.rgba
 local PROP = "model3d"
@@ -1041,6 +1042,33 @@ local function opReveal()
   markDirty()
 end
 
+-- LoopTools (like Blender's add-on): bridge, circle, curve, flatten, relax, space
+local LT_DONE = {
+  bridge = "Bridged: %d new faces (the model was unwrapped for them)",
+  circle = "Circle: %d loop(s)", curve = "Curve: %d loop(s)", flatten = "Flattened %d vertices",
+  relax = "Relaxed %d loop(s)", space = "Spaced %d loop(s)",
+}
+local RELAX_STEPS = { 1, 3, 5, 10, 25 }
+
+local function opLoopTool(name)
+  if not needEdit("LoopTools") then return end
+  local o = activeObj()
+  local vs = selectedVerts()
+  if not anySelected(vs) then say("LoopTools: select a loop of edges, or faces"); return end
+  local res
+  local gap = max(0, floor(E.gap or 2))
+  local ok = commit("3D LoopTools " .. name:sub(1, 1):upper() .. name:sub(2), function()
+    local err
+    res, err = LT[name](o, vs, { iterations = E.relaxSteps or 1 })
+    if not res then error(err, 0) end
+    if name == "bridge" then unwrapModel(gap) end
+  end)
+  if ok then
+    if name == "bridge" then clearSel() end -- vertex numbers changed
+    say(string.format(LT_DONE[name], res))
+  end
+end
+
 local function opSelectInvert()
   if E.mode == "edit" then
     local o = activeObj()
@@ -1747,6 +1775,25 @@ local function sidebarItems()
     stepper("Reach", function() return E.propR end,
       function() E.propR = max(0.5, E.propR / 1.25) end, function() E.propR = min(512, E.propR * 1.25) end,
       "Proportional editing reach (wheel while moving)")
+  end
+
+  if edit then
+    sec("LoopTools")
+    btn("Bridge", function() opLoopTool("bridge") end, "Join two or more loops (or faces) with faces; 3+ loops loft")
+    btn("Circle", function() opLoopTool("circle") end, "Make each selected loop a circle")
+    btn("Curve", function() opLoopTool("curve") end, "Smooth each loop into an evenly spaced curve")
+    btn("Flatten", function() opLoopTool("flatten") end, "Move the selection onto its best-fit plane")
+    btn("Relax", function() opLoopTool("relax") end, "Smooth each loop, keeping its size")
+    btn("Space", function() opLoopTool("space") end, "Even out the spacing along each loop")
+    stepper("Relax steps", function() return E.relaxSteps or 1 end,
+      function()
+        local cur = E.relaxSteps or 1
+        for i = #RELAX_STEPS, 1, -1 do if RELAX_STEPS[i] < cur then E.relaxSteps = RELAX_STEPS[i]; return end end
+      end,
+      function()
+        local cur = E.relaxSteps or 1
+        for _, v in ipairs(RELAX_STEPS) do if v > cur then E.relaxSteps = v; return end end
+      end, "How many times Relax smooths (1, 3, 5, 10, 25)")
   end
 
   sec("Select")

@@ -6,6 +6,7 @@ function init(plugin)
   MODEL3D_PREFS = plugin.preferences -- remembers docked / menu side / pixel size
   MODEL3D_CORE = dofile(app.fs.joinPath(dir, "core.lua"))
   MODEL3D_VIEW = dofile(app.fs.joinPath(dir, "view.lua"))
+  MODEL3D_LOOPTOOLS = dofile(app.fs.joinPath(dir, "looptools.lua"))
   MODEL3D_EDITOR = dofile(app.fs.joinPath(dir, "editor.lua"))
   -- Scripting API for agents and scripts: Model3D.help()
   Model3D = dofile(app.fs.joinPath(dir, "api.lua"))

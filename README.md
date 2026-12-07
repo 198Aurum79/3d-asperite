@@ -5,7 +5,10 @@ canvas and the model updates, or paint straight onto the model in the 3D view. T
 is saved in the sprite (as a user property), so **Undo/Redo** and **File > Save** cover
 it the same way they cover the pixels.
 
-The 3D view docks beside the sprite editor. It uses Blender-style keys and tools.
+The 3D view docks beside the sprite editor. It uses Blender-style keys and tools, and
+includes LoopTools, an equivalent of Blender's LoopTools add-on.
+
+![Edit Mode in the 3D view](docs/edit-mode.png)
 
 ## Contents
 
@@ -15,6 +18,12 @@ The 3D view docks beside the sprite editor. It uses Blender-style keys and tools
 | `aseprite-patch/new-sprite-3d.patch` | Optional C++ patch for the Aseprite source: adds a **3D Sprite** option to *File > New* with X / Y / Z inputs |
 
 ## Install the extension
+
+**Easiest:** download `model3d-<version>.aseprite-extension` from the
+[latest release](https://github.com/198Aurum79/3d-asperite/releases/latest). Open it
+from Aseprite (*Edit > Preferences > Extensions > Add Extension*), or double-click it.
+
+**From the source:**
 
 1. Zip the *contents* of `model3d/` (so `package.json` sits at the top of the zip) and
    rename the zip to `model3d.aseprite-extension`.
@@ -87,6 +96,28 @@ The layout follows Blender:
 
 **Subdivide** is in the side menu.
 
+![Wireframe shading, edge select, scaling in a plane](docs/wireframe.png)
+
+### LoopTools
+
+LoopTools has its own section in the side menu in Edit Mode, like Blender's LoopTools
+add-on. Each tool works on loops. A loop is either the selected edges or the outline of
+the selected faces.
+
+| Tool | What it does |
+| --- | --- |
+| Bridge | Joins two loops with faces. Selected faces between them are removed first, so bridging two facing faces makes a tunnel or a connecting bar. With three or more loops it lofts through them in order. The model is then unwrapped so the new faces get texture space. |
+| Circle | Turns each loop into a circle |
+| Curve | Smooths each loop into a curve with even spacing |
+| Flatten | Moves the selected vertices onto their best-fit plane |
+| Relax | Smooths each loop and keeps its size. *Relax steps* sets the passes: 1, 3, 5, 10 or 25. |
+| Space | Evens out the spacing of the vertices along each loop |
+
+Blender's Gstretch is left out, because it draws with the grease pencil, which Aseprite
+doesn't have. Loft is covered by Bridge with three or more loops.
+
+![LoopTools in the side menu](docs/looptools.png)
+
 **View:**
 
 - Right or middle drag orbits; add Shift to pan. The wheel zooms.
@@ -105,6 +136,7 @@ Model3D.new{ x = 16, y = 16, z = 16 }          -- new 3D sprite (a textured box)
 Model3D.inset{ faces = "top", thickness = 3 }
 Model3D.extrude{ faces = "top", distance = 6 }
 Model3D.mirror{ axis = "X" }
+Model3D.loopTool{ tool = "circle", faces = "top" }   -- LoopTools
 Model3D.fill{ faces = "front", color = "#c58a4a" }
 emit_image(Model3D.render{ yaw = -35, pitch = 28 })
 ```
@@ -119,6 +151,7 @@ Every edit is one undo step, and an open 3D view updates live.
 | `core.lua` | Mesh data and operations, unwrap, OBJ and PNG writing (no UI) |
 | `view.lua` | Camera, software rasterizer and picking |
 | `editor.lua` | The 3D view: drawing, menus and input |
+| `looptools.lua` | LoopTools: bridge, circle, curve, flatten, relax, space (no UI) |
 | `api.lua` | The `Model3D` scripting API |
 
 ## Licence

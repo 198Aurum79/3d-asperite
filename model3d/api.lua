@@ -50,6 +50,12 @@ Edit  (obj = object index, default 1; faces = list of indices, a direction
   Model3D.delete{ object=, faces= }   (no faces: deletes the object)
   Model3D.flip{ object=, faces= }      Model3D.duplicate{ object=, faces=, by={x,y,z} }
   Model3D.separate{ object=, faces= } -> new object   Model3D.join{ objects={...} }
+  Model3D.loopTool{ tool="bridge"|"circle"|"curve"|"flatten"|"relax"|"space",
+                    object=, verts= | faces=, iterations=1 (relax), unwrap=true (bridge) }
+      LoopTools: works on loops = the selected edges, or the outline of the
+      given faces. bridge joins 2+ loops with faces (the given faces are removed,
+      3+ loops loft); circle/curve/relax/space reshape each loop; flatten moves
+      the vertices onto their best-fit plane.
   Model3D.unwrap{ gap=2 }    -- pixel-perfect UVs; painted pixels follow their faces
 
 Paint (writes the texture on the active layer)
@@ -435,6 +441,25 @@ function A.mirror(t)
   core.mirrorVerts(o, vs, axis, p)
   commit(spr, m, "Mirror " .. name)
   return true
+end
+
+function A.loopTool(t)
+  t = t or {}
+  local LT = MODEL3D_LOOPTOOLS
+  local name = tostring(t.tool or ""):lower()
+  if type(LT[name]) ~= "function" or name == "loops" then
+    error("Model3D.loopTool: tool must be one of " .. table.concat(LT.TOOLS, ", "), 2)
+  end
+  if not t.verts and not t.faces then error("Model3D.loopTool: give verts= or faces=", 2) end
+  local spr = sprite()
+  local m = load(spr)
+  local o = object(m, t.object)
+  local res, err = LT[name](o, vertSet(o, t), { iterations = t.iterations })
+  if not res then error("Model3D.loopTool: " .. err, 2) end
+  commit(spr, m, "LoopTools " .. name, function()
+    if name == "bridge" and t.unwrap ~= false then Ed.unwrapSprite(t.gap or 2, spr, m) end
+  end)
+  return { result = res, faces = #o.faces, verts = #o.verts }
 end
 
 function A.delete(t)
