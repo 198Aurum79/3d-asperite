@@ -1,0 +1,187 @@
+diff --git a/data/pref.xml b/data/pref.xml
+index f91fb2b..c0992f6 100644
+--- a/data/pref.xml
++++ b/data/pref.xml
+@@ -360,6 +360,10 @@
+       <option id="background_color" type="int" default="0" />
+       <option id="advanced" type="bool" default="false" />
+       <option id="pixel_ratio" type="std::string" />
++      <option id="mode_3d" type="bool" default="false" />
++      <option id="size_x" type="int" default="32" />
++      <option id="size_y" type="int" default="32" />
++      <option id="size_z" type="int" default="32" />
+     </section>
+     <section id="file_selector">
+       <option id="current_folder" type="std::string" default="&quot;&lt;empty&gt;&quot;" />
+diff --git a/data/strings/en.ini b/data/strings/en.ini
+index 3cdab97..bcf8cc4 100644
+--- a/data/strings/en.ini
++++ b/data/strings/en.ini
+@@ -1346,6 +1346,11 @@ title = New Sprite
+ size = Size:
+ width = Width:
+ height = Height:
++mode_3d = 3D Sprite
++mode_3d_tooltip = Creates an X by Y by Z box model whose unfolded faces\nare the canvas (its texture) and opens the 3D view
++size_x = X (width):
++size_y = Y (height):
++size_z = Z (depth):
+ color_mode = Color Mode:
+ rgba = &RGBA
+ grayscale = &Grayscale
+diff --git a/data/widgets/new_sprite.xml b/data/widgets/new_sprite.xml
+index 126a12c..3e5f614 100644
+--- a/data/widgets/new_sprite.xml
++++ b/data/widgets/new_sprite.xml
+@@ -6,12 +6,21 @@
+     <box vertical="true">
+ 
+       <separator text="@.size" left="true" horizontal="true" />
+-      <grid columns="2">
++      <check id="mode_3d" text="@.mode_3d" tooltip="@.mode_3d_tooltip" tooltip_dir="bottom" />
++      <grid columns="2" id="size_2d">
+         <label text="@.width" for="width" />
+         <expr id="width" magnet="true" cell_align="horizontal" suffix="px" />
+         <label text="@.height" for="height" />
+         <expr id="height" cell_align="horizontal" suffix="px" />
+       </grid>
++      <grid columns="2" id="size_3d">
++        <label text="@.size_x" for="size_x" />
++        <expr id="size_x" cell_align="horizontal" suffix="px" />
++        <label text="@.size_y" for="size_y" />
++        <expr id="size_y" cell_align="horizontal" suffix="px" />
++        <label text="@.size_z" for="size_z" />
++        <expr id="size_z" cell_align="horizontal" suffix="px" />
++      </grid>
+ 
+       <separator text="@.color_mode" left="true" horizontal="true" />
+       <buttonset columns="3" id="color_mode">
+diff --git a/src/app/commands/cmd_new_file.cpp b/src/app/commands/cmd_new_file.cpp
+index 4b2421d..b72b163 100644
+--- a/src/app/commands/cmd_new_file.cpp
++++ b/src/app/commands/cmd_new_file.cpp
+@@ -20,6 +20,7 @@
+ #include "app/i18n/strings.h"
+ #include "app/modules/palettes.h"
+ #include "app/pref/preferences.h"
++#include "app/commands/commands.h"
+ #include "app/ui/workspace.h"
+ #include "app/ui_context.h"
+ #include "app/util/clipboard.h"
+@@ -40,6 +41,9 @@ using namespace ui;
+ 
+ namespace app {
+ 
++// Max X/Y/Z of a 3D sprite (its texture is 2*(X+Z) by Y+Z pixels)
++static constexpr int kMax3DSize = 4096;
++
+ struct NewFileParams : public NewParams {
+   Param<bool> ui{ this, true, "ui" };
+   Param<int> width{ this, 0, "width" };
+@@ -83,6 +87,8 @@ void NewFileCommand::onExecute(Context* ctx)
+   doc::ImageRef clipboardImage;
+   doc::Palette clipboardPalette(0, 256);
+   const int ncolors = get_default_palette()->size();
++  bool mode3d = false;
++  int sx3d = 0, sy3d = 0, sz3d = 0; // box size of a 3D sprite
+ 
+   if (params().fromClipboard() || params().fromDraggedData()) {
+     clipboardImage = (params().fromClipboard() ? ctx->clipboard()->getImage(&clipboardPalette) :
+@@ -134,6 +140,24 @@ void NewFileCommand::onExecute(Context* ctx)
+     window.width()->setTextf("%d", std::max(1, w));
+     window.height()->setTextf("%d", std::max(1, h));
+ 
++    // 3D mode: the canvas is the X by Z base plane, Y is the height
++    window.sizeX()->setTextf("%d", std::clamp(pref.newFile.sizeX(), 1, kMax3DSize));
++    window.sizeY()->setTextf("%d", std::clamp(pref.newFile.sizeY(), 1, kMax3DSize));
++    window.sizeZ()->setTextf("%d", std::clamp(pref.newFile.sizeZ(), 1, kMax3DSize));
++    auto update3dMode = [&] {
++      const bool is3d = window.mode3d()->isSelected();
++      window.size2d()->setVisible(!is3d);
++      window.size3d()->setVisible(is3d);
++    };
++    window.mode3d()->setSelected(pref.newFile.mode3d());
++    window.mode3d()->Click.connect([&] {
++      update3dMode();
++      window.layout();
++      window.expandWindow(window.sizeHint());
++      (window.mode3d()->isSelected() ? window.sizeX() : window.width())->requestFocus();
++    });
++    update3dMode();
++
+     // Select image-type
+     window.colorMode()->setSelectedItem(int(colorMode));
+ 
+@@ -163,8 +187,20 @@ void NewFileCommand::onExecute(Context* ctx)
+ 
+     // Get the options
+     colorMode = (doc::ColorMode)window.colorMode()->selectedItem();
+-    w = window.width()->textInt();
+-    h = window.height()->textInt();
++    mode3d = window.mode3d()->isSelected();
++    if (mode3d) {
++      // The canvas is the box's unfolded texture: a strip of the four
++      // sides (Y tall) with the top and bottom (Z tall) above it.
++      sx3d = std::clamp(window.sizeX()->textInt(), 1, kMax3DSize);
++      sy3d = std::clamp(window.sizeY()->textInt(), 1, kMax3DSize);
++      sz3d = std::clamp(window.sizeZ()->textInt(), 1, kMax3DSize);
++      w = 2 * (sx3d + sz3d);
++      h = sy3d + sz3d;
++    }
++    else {
++      w = window.width()->textInt();
++      h = window.height()->textInt();
++    }
+     bg = window.bgColor()->selectedItem();
+     if (window.advancedCheck()->isSelected()) {
+       pixelRatio = base::convert_to<PixelRatio>(window.pixelRatio()->getValue());
+@@ -186,8 +222,16 @@ void NewFileCommand::onExecute(Context* ctx)
+ 
+     if (ok) {
+       // Save the configuration
+-      pref.newFile.width(w);
+-      pref.newFile.height(h);
++      pref.newFile.mode3d(mode3d);
++      if (mode3d) {
++        pref.newFile.sizeX(sx3d);
++        pref.newFile.sizeY(sy3d);
++        pref.newFile.sizeZ(sz3d);
++      }
++      else {
++        pref.newFile.width(w);
++        pref.newFile.height(h);
++      }
+       pref.newFile.colorMode(colorMode);
+       pref.newFile.backgroundColor(bg);
+       pref.newFile.advanced(window.advancedCheck()->isSelected());
+@@ -210,6 +254,15 @@ void NewFileCommand::onExecute(Context* ctx)
+ 
+   sprite->setPixelRatio(pixelRatio);
+ 
++  // A 3D sprite stores its box size for the Model 3D extension
++  // (data/extensions/model3d), which builds the box mesh from it.
++  if (mode3d) {
++    auto& props = sprite->userData().properties("model3d");
++    props["sx"] = int32_t(sx3d);
++    props["sy"] = int32_t(sy3d);
++    props["sz"] = int32_t(sz3d);
++  }
++
+   if (sprite->colorMode() != ColorMode::GRAYSCALE)
+     get_default_palette()->copyColorsTo(sprite->palette(frame_t(0)));
+ 
+@@ -273,6 +326,14 @@ void NewFileCommand::onExecute(Context* ctx)
+   doc->setFilename(fmt::format("{}-{:04d}", Strings::commands_NewFile_Sprite(), ++g_spriteCounter));
+   doc->setContext(ctx);
+   doc.release();
++
++  // Open the 3D view (a command of the Model 3D extension) on the new sprite
++  if (mode3d && ctx->isUIAvailable()) {
++    if (Command* cmd = Commands::instance()->byId("Model3DOpen"))
++      ctx->executeCommand(cmd);
++    else
++      Console().printf("Enable the \"Model 3D\" extension to edit 3D sprites\n");
++  }
+ }
+ 
+ std::string NewFileCommand::onGetFriendlyName() const
