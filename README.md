@@ -8,8 +8,6 @@ it the same way they cover the pixels.
 The 3D view docks beside the sprite editor. It uses Blender-style keys and tools, and
 includes LoopTools, an equivalent of Blender's LoopTools add-on.
 
-![Edit Mode in the 3D view](docs/edit-mode.png)
-
 ## Contents
 
 | Path | What it is |
@@ -96,8 +94,6 @@ The layout follows Blender:
 
 **Subdivide** is in the side menu.
 
-![Wireframe shading, edge select, scaling in a plane](docs/wireframe.png)
-
 ### LoopTools
 
 LoopTools has its own section in the side menu in Edit Mode, like Blender's LoopTools
@@ -115,8 +111,6 @@ the selected faces.
 
 Blender's Gstretch is left out, because it draws with the grease pencil, which Aseprite
 doesn't have. Loft is covered by Bridge with three or more loops.
-
-![LoopTools in the side menu](docs/looptools.png)
 
 **View:**
 
