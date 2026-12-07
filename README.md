@@ -120,3 +120,12 @@ Every edit is one undo step, and an open 3D view updates live.
 | `view.lua` | Camera, software rasterizer and picking |
 | `editor.lua` | The 3D view: drawing, menus and input |
 | `api.lua` | The `Model3D` scripting API |
+
+## Licence
+
+MIT; see [LICENSE](LICENSE). Contributors are listed in [CONTRIBUTORS.md](CONTRIBUTORS.md).
+
+The patch in `aseprite-patch/` includes a few lines of Aseprite's own source as context
+for its changes. Those lines stay under
+[Aseprite's EULA](https://github.com/aseprite/aseprite/blob/main/EULA.txt). The MIT
+licence covers only this project's own additions.
