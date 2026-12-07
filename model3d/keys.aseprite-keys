@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Default shortcuts of the Model 3D extension (change them in
+     Edit > Keyboard Shortcuts) -->
+<keyboard version="1">
+  <commands>
+    <key command="Model3DToggle" shortcut="F1" />
+  </commands>
+</keyboard>

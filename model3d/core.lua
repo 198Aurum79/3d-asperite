@@ -16,6 +16,7 @@ function C.newObject(name) return { name = name or "Object", verts = {}, faces =
 
 function C.copyObject(o)
   local n = C.newObject(o.name)
+  n.layer = o.layer
   for i, v in ipairs(o.verts) do n.verts[i] = { v[1], v[2], v[3] } end
   for i, f in ipairs(o.faces) do
     local nv, nuv = {}, {}
@@ -77,10 +78,20 @@ local function num(x)
   return s
 end
 
+-- Names may hold spaces: whitespace, "%" and control characters are %XX
+local function escName(s)
+  return (tostring(s):gsub("[%%%s%c]", function(c) return string.format("%%%02X", c:byte()) end))
+end
+local function unescName(s)
+  return (s:gsub("%%(%x%x)", function(h) return string.char(tonumber(h, 16)) end))
+end
+
 function C.serialize(m)
   local out = { "model3d 1" }
   for _, o in ipairs(m.objects) do
-    out[#out + 1] = "o " .. (o.name:gsub("%s", "_"))
+    out[#out + 1] = "o " .. escName(o.name)
+    -- the layer that holds this object's texture
+    if o.layer then out[#out + 1] = "l " .. escName(o.layer) end
     for _, v in ipairs(o.verts) do
       out[#out + 1] = "v " .. num(v[1]) .. " " .. num(v[2]) .. " " .. num(v[3])
     end
@@ -101,8 +112,10 @@ function C.deserialize(s)
   for line in s:gmatch("[^\n]+") do
     local tag = line:sub(1, 2)
     if tag == "o " then
-      o = C.newObject(line:sub(3))
+      o = C.newObject(unescName(line:sub(3)))
       m.objects[#m.objects + 1] = o
+    elseif tag == "l " and o then
+      o.layer = unescName(line:sub(3))
     elseif tag == "v " and o then
       local x, y, z = line:match("^v " .. NUM .. " " .. NUM .. " " .. NUM)
       o.verts[#o.verts + 1] = { tonumber(x) or 0, tonumber(y) or 0, tonumber(z) or 0 }

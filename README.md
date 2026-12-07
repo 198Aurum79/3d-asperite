@@ -5,6 +5,9 @@ canvas and the model updates, or paint straight onto the model in the 3D view. T
 is saved in the sprite (as a user property), so **Undo/Redo** and **File > Save** cover
 it the same way they cover the pixels.
 
+Each shape keeps its texture on a layer of its own, named after it (`Cube`, `Sphere`,
+`Cylinder 2`...).
+
 The 3D view docks beside the sprite editor. It uses Blender-style keys and tools, and
 includes LoopTools, an equivalent of Blender's LoopTools add-on.
 
@@ -30,7 +33,8 @@ from Aseprite (*Edit > Preferences > Extensions > Add Extension*), or double-cli
 
 Or copy the `model3d` folder into Aseprite's `data/extensions/` folder.
 
-Then open the view from **Sprite > 3D Model > 3D View**. The same menu has
+Then show or hide the 3D view with **View > 3D Model**, or press **F1** (change the
+shortcut in *Edit > Keyboard Shortcuts*). **Sprite > 3D Model** has
 **Export OBJ...** and **Render Turntable...**.
 
 A sprite with no model starts as a flat plane. The plane covers the selection, or the
@@ -94,6 +98,24 @@ The layout follows Blender:
 
 **Subdivide** is in the side menu.
 
+### One layer per shape
+
+- **Naming:** every shape paints on a layer named after it.
+  - A new 3D sprite's box is `Cube`.
+  - Adding shapes gives `Sphere`, `Cylinder`, `Cube 2` and so on.
+- **Painting:** painting or filling a shape in the 3D view writes to that shape's layer,
+  whichever layer is active. Clicking a shape in Object Mode makes its layer the active
+  one, for painting in 2D.
+- **Hiding and locking:** hiding a shape's layer hides its paint. Locking it stops painting
+  on it. Layers no shape owns, such as a Background, still show on the model.
+- **Duplicates:** a duplicated shape gets its own layer with an exact copy of the
+  original's paint, in a free spot of the texture. It can then be painted separately.
+- **Separate, join and delete:** separated faces move their paint to the new shape's
+  layer. Joined shapes merge their paint into one layer. Deleting a shape deletes its
+  layer.
+- **Older models:** use **Texture > Layer per shape** (or `Model3D.splitLayers()`). It gives
+  each shape its own layer and moves its paint there.
+
 ### LoopTools
 
 LoopTools has its own section in the side menu in Edit Mode, like Blender's LoopTools
@@ -142,9 +164,11 @@ Every edit is one undo step, and an open 3D view updates live.
 | File | Role |
 | --- | --- |
 | `plugin.lua` | Registers the menu commands and the `Model3D` global |
+| `keys.aseprite-keys` | Default shortcut: F1 toggles the 3D view |
 | `core.lua` | Mesh data and operations, unwrap, OBJ and PNG writing (no UI) |
 | `view.lua` | Camera, software rasterizer and picking |
 | `editor.lua` | The 3D view: drawing, menus and input |
+| `texlayers.lua` | One texture layer per shape: creating, copying and moving layer pixels |
 | `looptools.lua` | LoopTools: bridge, circle, curve, flatten, relax, space (no UI) |
 | `api.lua` | The `Model3D` scripting API |
 

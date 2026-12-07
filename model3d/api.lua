@@ -10,6 +10,7 @@ local sin, cos, rad = math.sin, math.cos, math.rad
 
 local core = MODEL3D_CORE
 local Ed = MODEL3D_EDITOR
+local TL = MODEL3D_TEXLAYERS
 local PROP = "model3d"
 local A = {}
 
@@ -19,6 +20,8 @@ The sprite is the model's texture; the mesh is saved in the sprite.
 Units: 1 world unit = 1 texture pixel. Y is up, the floor is y = 0,
 +Z is the front. Objects, faces and vertices are 1-based indices.
 Every edit is one undo step; an open 3D view updates live.
+Each shape keeps its texture on a layer of its own named after it
+("Cube", "Sphere 2"...): info() lists it, fill() paints there.
 
 Look / inspect
   Model3D.info()                 -> objects, face/vertex counts, bounds, texture size
@@ -57,9 +60,10 @@ Edit  (obj = object index, default 1; faces = list of indices, a direction
       3+ loops loft); circle/curve/relax/space reshape each loop; flatten moves
       the vertices onto their best-fit plane.
   Model3D.unwrap{ gap=2 }    -- pixel-perfect UVs; painted pixels follow their faces
+  Model3D.splitLayers()      -- shapes without a layer get one; their paint moves there
 
 Paint (writes the texture on the active layer)
-  Model3D.fill{ object=, faces=, color="#rrggbb" | Color }
+  Model3D.fill{ object=, faces=, color="#rrggbb" | Color }   -- on the shape's layer
   Model3D.uvRect(obj, face) -> {x, y, width, height}  (draw details there with app.useTool)
 
 3D view (the window the user sees)
@@ -194,7 +198,7 @@ local function summary(m, spr)
   local objs = {}
   for i, o in ipairs(m.objects) do
     local x0, y0, z0, x1, y1, z1 = core.bounds({ objects = { o } })
-    objs[i] = { index = i, name = o.name, faces = #o.faces, verts = #o.verts,
+    objs[i] = { index = i, name = o.name, layer = o.layer, faces = #o.faces, verts = #o.verts,
                 min = x0 and { x0, y0, z0 } or nil, max = x0 and { x1, y1, z1 } or nil }
   end
   return { objects = objs, texture = { width = spr.width, height = spr.height },
@@ -268,6 +272,7 @@ function A.new(t)
   local spr = Sprite(w, h, t.colorMode or ColorMode.RGB)
   local p = spr.properties(PROP)
   p.sx, p.sy, p.sz = sx, sy, sz
+  Ed.setupSprite(spr) -- the box is "Cube", on its own layer
   if t.open ~= false then A.open { dock = t.dock } end
   return spr
 end
@@ -286,6 +291,7 @@ function A.add(t)
   m.objects[#m.objects + 1] = o
   local index = #m.objects
   commit(spr, m, "Add " .. shape, function()
+    TL.giveNew(spr, m, { o }) -- a layer named after it ("Cube", "Cube 2"...)
     if t.unwrap ~= false then Ed.unwrapSprite(t.gap or 2, spr, m) end
   end)
   return index
@@ -466,12 +472,16 @@ function A.delete(t)
   local spr = sprite()
   local m = load(spr)
   local o, oi = object(m, t.object)
+  local gone
   if t.faces then
     core.deleteFaces(o, faceSet(o, t.faces))
   else
     table.remove(m.objects, oi)
+    gone = o.layer
   end
-  commit(spr, m, "Delete")
+  commit(spr, m, "Delete", function()
+    if gone then TL.dropUnused(spr, m, { gone }) end -- its texture layer goes too
+  end)
   return summary(m, spr)
 end
 
@@ -502,6 +512,12 @@ function A.duplicate(t)
     for _, v in ipairs(c.verts) do v[1], v[2], v[3] = v[1] + dx, v[2] + dy, v[3] + dz end
     m.objects[#m.objects + 1] = c
     result = { object = #m.objects }
+    -- the copy gets its own layer with the original's paint (and its own texture space)
+    commit(spr, m, "Duplicate", function()
+      TL.duplicate(spr, m, { { o, c } }, t.gap or 2)
+      result.layer = c.layer
+    end)
+    return result
   end
   commit(spr, m, "Duplicate")
   return result
@@ -512,7 +528,7 @@ function A.separate(t)
   local m = load(spr)
   local _, oi = object(m, t.object)
   local ni = core.separate(m, oi, faceSet(m.objects[oi], t.faces))
-  commit(spr, m, "Separate")
+  commit(spr, m, "Separate", function() TL.separate(spr, m, m.objects[oi], m.objects[ni]) end)
   return ni
 end
 
@@ -522,9 +538,18 @@ function A.join(t)
   local list = t.objects or {}
   if #list < 2 then error("Model3D.join: give two or more object indices", 2) end
   for _, oi in ipairs(list) do object(m, oi) end
+  local info = TL.beforeJoin(spr, m, list[1], list)
   local target = core.join(m, list[1], list)
-  commit(spr, m, "Join")
+  commit(spr, m, "Join", function() TL.afterJoin(spr, m, m.objects[target], info) end)
   return target
+end
+
+function A.splitLayers()
+  local spr = sprite()
+  local m = load(spr)
+  local n = 0
+  commit(spr, m, "Layer per Shape", function() n = TL.split(spr, m) end)
+  return n
 end
 
 function A.unwrap(t)
@@ -566,9 +591,13 @@ function A.fill(t)
   local m = load(spr)
   local o = object(m, t.object)
   local fs = faceSet(o, t.faces)
-  local layer = t.layer or app.layer
+  -- the shape's own layer; t.layer is used only for shapes without one
+  -- (or always, with t.forceLayer = true)
+  local own = TL.of(spr, o)
+  local layer = (t.forceLayer and t.layer) or own or t.layer or app.layer
   if not layer or not layer.isImage or layer.isTilemap or not layer.isEditable then
-    error("Model3D.fill: the active layer must be an editable image layer", 2)
+    error("Model3D.fill: layer " .. (layer and ('"' .. layer.name .. '"') or "(none)")
+          .. " must be an editable image layer", 2)
   end
   local color = toColor(t.color)
   local mode = spr.colorMode

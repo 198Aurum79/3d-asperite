@@ -31,6 +31,7 @@ local sin, cos, rad, deg, atan = math.sin, math.cos, math.rad, math.deg, math.at
 local core = MODEL3D_CORE
 local view = MODEL3D_VIEW
 local LT = MODEL3D_LOOPTOOLS
+local TL = MODEL3D_TEXLAYERS -- one texture layer per shape
 local pc = app.pixelColor
 local rgba = pc.rgba
 local PROP = "model3d"
@@ -97,6 +98,23 @@ local function defaultModel(spr)
     m.objects[1] = core.planeFromRect(b.x, b.y, b.width, b.height)
   end
   return m
+end
+
+-- A new 3D sprite (File > New > 3D Sprite, Model3D.new) gets its box saved
+-- right away, as "Cube" on its own texture layer. One undo step; needs spr
+-- to be the active sprite. Returns true when it did something.
+function Ed.setupSprite(spr)
+  local p = spr.properties(PROP)
+  if not (tonumber(p.sx) and tonumber(p.sy) and tonumber(p.sz)) then return false end
+  if type(p.mesh) == "string" and #p.mesh > 0 then return false end
+  if app.sprite ~= spr then return false end
+  app.transaction("3D Model Setup", function()
+    local m = defaultModel(spr)
+    TL.setupFresh(spr, m)
+    p.mesh = core.serialize(m)
+    p.rev = (tonumber(p.rev) or 0) + 1
+  end)
+  return true
 end
 
 function Ed.loadModel(spr)
@@ -219,10 +237,12 @@ local PAINT_TOOLS = { pencil = true, eraser = true, paint_bucket = true, eyedrop
 local function toolId() return app.tool and app.tool.id or "" end
 local function isPaintTool() return PAINT_TOOLS[toolId()] == true end
 
-local function paintLayer()
-  local layer = app.layer
-  if not layer or not layer.isImage or layer.isTilemap or not layer.isEditable or not layer.isVisible then
-    say("Paint needs a visible, unlocked image layer")
+-- Where paint on object o goes: its own layer, else the active layer
+local function paintLayer(o)
+  local own = o and TL.of(E.sprite, o)
+  local layer = own or app.layer
+  if not layer or not layer.isImage or layer.isTilemap or not layer.isEditable or not TL.visible(layer) then
+    say(own and ('Layer "' .. own.name .. '" is hidden or locked') or "Paint needs a visible, unlocked image layer")
     return nil
   end
   return layer
@@ -271,12 +291,32 @@ local function brushTexels(tx, ty, fn)
   end
 end
 
+-- A stroke collects texels per layer: each object paints on its own layer.
+-- stroke = { erase, preview, byLayer = { [layer] = texels }, order, layerOf }
+local function strokeTarget(stroke, oi)
+  local layer = stroke.layerOf[oi]
+  if layer == nil then
+    layer = paintLayer(E.model.objects[oi]) or false
+    stroke.layerOf[oi] = layer
+  end
+  if not layer then stroke.cur = nil; return end
+  local set = stroke.byLayer[layer]
+  if not set then
+    set = {}
+    stroke.byLayer[layer] = set
+    stroke.order[#stroke.order + 1] = layer
+  end
+  stroke.cur = set
+end
+
 local function strokeDab(stroke, tx, ty)
+  local set = stroke.cur
+  if not set then return end
   local tw, th, tex = E.tw, E.th, E.tex
   brushTexels(tx, ty, function(x, y)
     if x >= 0 and y >= 0 and x < tw and y < th then
       local key = y * tw + x
-      stroke.texels[key] = true
+      set[key] = true
       tex[key + 1] = stroke.preview
     end
   end)
@@ -317,10 +357,15 @@ local function writeTexels(layer, texels, value)
 end
 
 local function commitStroke(stroke)
-  if not next(stroke.texels) then return end
-  local layer = stroke.layer
-  local value = paintValue(stroke.erase, layer)
-  commit(stroke.erase and "3D Erase" or "3D Paint", function() writeTexels(layer, stroke.texels, value) end)
+  local any = false
+  for _, layer in ipairs(stroke.order) do if next(stroke.byLayer[layer]) then any = true end end
+  if not any then return end
+  commit(stroke.erase and "3D Erase" or "3D Paint", function()
+    for _, layer in ipairs(stroke.order) do
+      local set = stroke.byLayer[layer]
+      if next(set) then writeTexels(layer, set, paintValue(stroke.erase, layer)) end
+    end
+  end)
 end
 
 -- Texel centers inside a face's UV polygon
@@ -349,9 +394,9 @@ local function faceTexels(f, fn)
 end
 
 local function bucketFill(hit)
-  local layer = paintLayer()
-  if not layer then return end
   local o = E.model.objects[hit.oi]
+  local layer = paintLayer(o)
+  if not layer then return end
   local tw = E.tw
   local texels = {}
   local tx, ty = clamp(floor(hit.u), 0, E.tw - 1), clamp(floor(hit.v), 0, E.th - 1)
@@ -526,7 +571,8 @@ local function startModal(kind, opts)
   end
   local n = #targets
   local M = { kind = kind, targets = targets, orig = orig, px = px / n, py = py / n, pz = pz / n,
-              axisName = opts.axisName, axis = opts.axis, restore = opts.restore, label = opts.label }
+              axisName = opts.axisName, axis = opts.axis, restore = opts.restore, label = opts.label,
+              onCommit = opts.onCommit }
   if E.prop and E.mode == "edit" and not opts.noProp then
     M.prop = propTargets(activeObj(), selectedVerts())
   end
@@ -688,7 +734,7 @@ local function confirmModal()
     markDirty()
     return
   end
-  commit("3D " .. M.label)
+  commit("3D " .. M.label, M.onCommit)
 end
 
 local function cancelModal()
@@ -775,25 +821,30 @@ end
 local function opDuplicate(thenGrab)
   if not canEdit() then return end
   local restore = snapshot()
+  local onCommit
   if E.mode == "edit" then
     local fs = selectedFaces()
     if not anySelected(fs) then say("Select faces to duplicate"); return end
     local newF, newV = core.duplicateFaces(activeObj(), fs)
     E.selF, E.selV = newF, newV
   else
-    local sel = {}
-    for oi in pairs(E.selObjs) do
-      local c = core.copyObject(E.model.objects[oi])
+    local sel, dupPairs = {}, {}
+    for _, oi in ipairs(core.sortedKeys(E.selObjs)) do
+      local orig = E.model.objects[oi]
+      local c = core.copyObject(orig)
       E.model.objects[#E.model.objects + 1] = c
       sel[#E.model.objects] = true
       E.active = #E.model.objects
+      dupPairs[#dupPairs + 1] = { orig, c }
     end
     if not next(sel) then say("Select an object to duplicate"); return end
     E.selObjs = sel
+    -- on commit: each copy gets its own layer (and texture space)
+    onCommit = function() TL.duplicate(E.sprite, E.model, dupPairs, E.gap) end
   end
   markDirty()
-  if thenGrab then startModal("grab", { restore = restore, label = "Duplicate", noProp = true })
-  else commit("3D Duplicate") end
+  if thenGrab then startModal("grab", { restore = restore, label = "Duplicate", noProp = true, onCommit = onCommit })
+  else commit("3D Duplicate", onCommit) end
 end
 
 local function opDelete()
@@ -807,9 +858,12 @@ local function opDelete()
   else
     if not anySelected(E.selObjs) then return end
     commit("3D Delete", function()
-      local keep = {}
-      for i, o in ipairs(E.model.objects) do if not E.selObjs[i] then keep[#keep + 1] = o end end
+      local keep, gone = {}, {}
+      for i, o in ipairs(E.model.objects) do
+        if not E.selObjs[i] then keep[#keep + 1] = o else gone[#gone + 1] = o.layer end
+      end
       E.model.objects = keep
+      TL.dropUnused(E.sprite, E.model, gone) -- their texture layers go too
     end)
     E.selObjs, E.active = {}, 1
   end
@@ -838,6 +892,7 @@ local function opSeparateJoin(forceJoin)
     if not anySelected(fs) then say("Select faces to separate"); return end
     commit("3D Separate", function()
       local ni = core.separate(E.model, E.active, fs)
+      TL.separate(E.sprite, E.model, activeObj(), E.model.objects[ni])
       clearSel()
       say("Separated into a new object")
       E.newObject = ni
@@ -847,7 +902,9 @@ local function opSeparateJoin(forceJoin)
     for oi in pairs(E.selObjs) do list[#list + 1] = oi end
     if #list < 2 then say("Select two or more objects to join"); return end
     commit("3D Join", function()
+      local info = TL.beforeJoin(E.sprite, E.model, E.active, list)
       E.active = core.join(E.model, E.active, list)
+      TL.afterJoin(E.sprite, E.model, E.model.objects[E.active], info)
       E.selObjs = { [E.active] = true }
     end)
   end
@@ -1069,6 +1126,16 @@ local function opLoopTool(name)
   end
 end
 
+-- Every object without a texture layer of its own gets one (named after it),
+-- and its painted pixels move there from the shared layers
+local function opSplitLayers()
+  if not canEdit() then return end
+  local n = 0
+  if commit("3D Layer per Shape", function() n = TL.split(E.sprite, E.model) end) then
+    say(n > 0 and (n .. " shape(s) moved to layers of their own") or "Every shape already has its own layer")
+  end
+end
+
 local function opSelectInvert()
   if E.mode == "edit" then
     local o = activeObj()
@@ -1153,12 +1220,13 @@ local function addShape()
   local gap = max(0, floor(E.gap or 2))
   commit("3D Add " .. data.shape, function()
     E.model.objects[#E.model.objects + 1] = o
+    TL.giveNew(E.sprite, E.model, { o }) -- its texture goes on a layer named after it
     unwrapModel(gap)
   end)
   E.active = #E.model.objects
   E.selObjs = { [E.active] = true }
   clearSel()
-  say(data.shape .. " added and the model unwrapped")
+  say(o.name .. " added on its own layer; the model was unwrapped")
 end
 
 ----------------------------------------------------------------------
@@ -1209,7 +1277,13 @@ local function clickSelect(mx, my, add)
     if not add then E.selObjs = {} end
     if hit then
       if add and E.selObjs[hit.oi] then E.selObjs[hit.oi] = nil
-      else E.selObjs[hit.oi] = true; E.active = hit.oi end
+      else
+        E.selObjs[hit.oi] = true
+        E.active = hit.oi
+        -- its texture layer becomes the active layer, for painting in 2D
+        local l = TL.of(E.sprite, E.model.objects[hit.oi])
+        if l and app.sprite == E.sprite then pcall(function() app.layer = l end) end
+      end
     end
     return
   end
@@ -1819,6 +1893,7 @@ local function sidebarItems()
 
   sec("Texture")
   btn("Unwrap", opUnwrap, "Pixel-perfect unwrap, keeps paint (U)", true)
+  btn("Layer per shape", opSplitLayers, "Give every shape without one its own texture layer, named after it, and move its paint there", true)
   tog("Cutout", function() return E.cutout end, function() E.cutout = not E.cutout end, "Transparent pixels are holes")
   tog("PSX", function() return E.affine end, function() E.affine = not E.affine end, "PSX-style affine texture warp")
   stepper("Gap", function() return E.gap end,
@@ -2232,6 +2307,7 @@ local function paintAt(mx, my)
   E.hover = hit
   if not hit then drag.lastFace = nil; return end
   hit.paint = true
+  strokeTarget(drag.stroke, hit.oi) -- the layer of the object under the brush
   local tx, ty = floor(hit.u), floor(hit.v)
   local key = hit.oi * 100000 + hit.fi
   if drag.lastFace == key and drag.lastTx then
@@ -2281,12 +2357,10 @@ local function onMouseDown(ev)
         if hit then bucketFill(hit) end
       end
     elseif canEdit() then
-      local layer = paintLayer()
-      if layer then
-        local erase = tool == "eraser"
-        drag = { mode = "paint", stroke = { texels = {}, erase = erase, layer = layer, preview = previewValue(erase) } }
-        paintAt(ev.x, ev.y)
-      end
+      local erase = tool == "eraser"
+      drag = { mode = "paint", stroke = { erase = erase, preview = previewValue(erase),
+                                          byLayer = {}, order = {}, layerOf = {} } }
+      paintAt(ev.x, ev.y)
     end
   else
     drag = { mode = "select", x0 = ev.x, y0 = ev.y, add = ev.shiftKey }
@@ -2686,6 +2760,7 @@ local function bindSprite(spr)
   unbindSprite()
   E.sprite = spr
   if not spr then markDirty(); return end
+  pcall(Ed.setupSprite, spr)
   E.model, E.rev = Ed.loadModel(spr)
   E.hidO, E.hidF, E.pendingMirror = {}, {}, nil
   E.frameNo = app.frame and app.frame.frameNumber or 1

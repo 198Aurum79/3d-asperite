@@ -2,7 +2,7 @@
   "name": "model3d",
   "displayName": "Model 3D",
   "description": "Low-poly 3D modelling inside Aseprite: the sprite is the model's texture",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "author": {
     "name": "198Aurum79",
     "url": "https://github.com/198Aurum79"
@@ -21,6 +21,12 @@
     "scripts": [
       {
         "path": "./plugin.lua"
+      }
+    ],
+    "keys": [
+      {
+        "id": "model3d",
+        "path": "./keys.aseprite-keys"
       }
     ]
   }
